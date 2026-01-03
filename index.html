@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Logistics POD Manager</title>
+    <link rel="stylesheet" href="css/style.css">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <!-- PDF & Excel Libs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script>
+        // SHIM: Expose jsPDF to global scope for plugins that expect it
+        if (window.jspdf && window.jspdf.jsPDF) {
+            window.jsPDF = window.jspdf.jsPDF;
+        }
+    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+
+<body>
+    <div id="app" class="app-container">
+        <!-- View Container managed by JS -->
+        <div id="view-target"></div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container"></div>
+
+    <!-- Bottom Navigation (Hidden on Gate/Creation) -->
+    <nav id="bottom-nav" class="bottom-nav" style="display: none;">
+        <a href="#" class="nav-item active" data-view="dashboard">
+            <i data-lucide="layout-dashboard"></i>
+            <span>Dash</span>
+        </a>
+        <a href="#" class="nav-item" data-view="pod-create">
+            <i data-lucide="plus-square"></i>
+            <span>New POD</span>
+        </a>
+        <a href="#" class="nav-item" data-view="pod-list">
+            <i data-lucide="file-text"></i>
+            <span>History</span>
+        </a>
+        <a href="#" class="nav-item" data-view="trip-list">
+            <i data-lucide="truck"></i>
+            <span>Trips</span>
+        </a>
+    </nav>
+
+    <!-- Templates (Hidden) -->
+    <template id="tpl-gate">
+        <div class="animate-in">
+            <div style="text-align: center; margin-bottom: 40px; margin-top: 60px;">
+                <h1 style="font-size: 2.5rem; margin-bottom: 10px;">Logistics Pro</h1>
+                <p style="color: var(--text-dim);">POD & Master Data Management</p>
+            </div>
+
+            <div id="active-master-info" class="card" style="display: none;">
+                <div
+                    style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 15px;">
+                    <div>
+                        <small>Active Breakbulk</small>
+                        <h2 id="current-master-name">...</h2>
+                    </div>
+                    <span class="status-badge status-active">IN PROGRESS</span>
+                </div>
+                <button class="btn btn-primary btn-large" id="btn-continue">
+                    Continue with Current Master
+                </button>
+            </div>
+
+            <div id="no-master-info">
+                <button class="btn btn-primary btn-large" id="btn-create-initial">
+                    <i data-lucide="plus"></i> Create New Master (Breakbulk)
+                </button>
+            </div>
+
+            <div id="warning-box" style="margin-top: 20px; display: none;">
+                <p
+                    style="color: var(--error); font-size: 0.85rem; text-align: center; background: rgba(248, 81, 73, 0.1); padding: 12px; border-radius: 8px;">
+                    Note: Creating a new breakbulk will close and archive the current one.
+                </p>
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-master-create">
+        <div class="animate-in">
+            <header style="margin-bottom: 24px;">
+                <button class="btn btn-outline btn-sm" id="btn-back-to-gate">
+                    <i data-lucide="chevron-left"></i>
+                </button>
+                <h1 style="margin-top: 15px;">Create New Breakbulk</h1>
+            </header>
+
+            <div class="card">
+                <div class="input-group">
+                    <label>Breakbulk / Trip Name</label>
+                    <input type="text" id="m-name" placeholder="e.g. BB-2024-JAN-01">
+                </div>
+                <div class="input-group">
+                    <label>Client Name</label>
+                    <input type="text" id="m-client" placeholder="Customer Name">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="input-group">
+                        <label>Vessel Name</label>
+                        <input type="text" id="m-vessel" placeholder="e.g. GREAT SHANG V21">
+                    </div>
+                    <div class="input-group">
+                        <label>Bill of Lading</label>
+                        <input type="text" id="m-bol" placeholder="e.g. GS21QDJEDT2002">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="input-group">
+                        <label>Loading Point</label>
+                        <input type="text" id="m-loadpoint" placeholder="e.g. JEDDAH SEA PORT">
+                    </div>
+                    <div class="input-group">
+                        <label>Offloading Point</label>
+                        <input type="text" id="m-offloadpoint" placeholder="e.g. TAIBA 2">
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Route (Optional)</label>
+                    <input type="text" id="m-route" placeholder="e.g. Dubai - Muscat">
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>PKG Data</h3>
+                <p style="font-size: 0.8rem; color: var(--text-dim); margin-bottom: 15px;">Add packages manually or
+                    paste Excel data below.</p>
+                <textarea id="pkg-input" rows="10"
+                    placeholder="PKG Number, Weight, Dims (L*W*H), Type&#10;T1-01, 450, 120x80x40, BOX"
+                    style="font-family: monospace; font-size: 0.85rem;"></textarea>
+                <p style="font-size: 0.7rem; margin-top: 8px;">Format: PKG_ID, Weight, LxWxH, Type (One per line)</p>
+            </div>
+
+            <button class="btn btn-primary btn-large" id="btn-save-master">
+                Save & Activate Master
+            </button>
+        </div>
+    </template>
+
+    <template id="tpl-dashboard">
+        <div class="animate-in">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+                <div>
+                    <h1 id="dash-master-name">...</h1>
+                    <small id="dash-client-name">...</small>
+                </div>
+                <div class="status-badge status-active">ACTIVE</div>
+            </div>
+
+            <div class="counter-grid">
+                <div class="card counter-card">
+                    <span class="counter-value" id="count-total">0</span>
+                    <span class="counter-label">Total PKGs</span>
+                </div>
+                <div class="card counter-card" style="border-color: var(--success);">
+                    <span class="counter-value" id="count-loaded" style="color: var(--success);">0</span>
+                    <span class="counter-label">Loaded</span>
+                </div>
+                <div class="card counter-card">
+                    <span class="counter-value" id="count-left">0</span>
+                    <span class="counter-label">Left</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Quick Actions</h3>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 15px;">
+                    <button class="btn btn-primary" id="btn-new-pod-dash">
+                        <i data-lucide="plus"></i> New POD
+                    </button>
+                    <button class="btn btn-outline" id="btn-view-trips-dash">
+                        <i data-lucide="list"></i> Trip List
+                    </button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-pod-create">
+        <div class="animate-in">
+            <h1>Create POD</h1>
+            <div class="card" style="margin-top: 20px;">
+                <h3>Truck & Driver</h3>
+                <div class="input-group" style="margin-top: 15px;">
+                    <label>Truck Number</label>
+                    <input type="text" id="p-truck" placeholder="Plate No">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="input-group">
+                        <label>Driver Name</label>
+                        <input type="text" id="p-driver" placeholder="Name">
+                    </div>
+                    <div class="input-group">
+                        <label>Contact</label>
+                        <input type="text" id="p-contact" placeholder="Phone">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="input-group">
+                        <label>Trailer Type</label>
+                        <input type="text" id="p-trailer" placeholder="e.g. FLATBED">
+                    </div>
+                    <div class="input-group">
+                        <label>ID. No / Driver ID</label>
+                        <input type="text" id="p-driverid" placeholder="ID Number">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <div class="input-group">
+                        <label>Arrival Date (Laydown)</label>
+                        <input type="date" id="p-arrival-date">
+                    </div>
+                    <div class="input-group">
+                        <label>Reloading Date</label>
+                        <input type="date" id="p-reloading-date">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>PKG Selection (Tap to add)</h3>
+                <div id="available-pkgs" class="pkg-grid" style="margin-top: 15px;">
+                    <!-- PKGs injected via JS -->
+                </div>
+            </div>
+
+            <div class="card" id="selected-pkgs-section">
+                <h3>Selected PKGs</h3>
+                <table style="width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 0.85rem;">
+                    <thead>
+                        <tr style="text-align: left; color: var(--text-dim); border-bottom: 1px solid var(--border);">
+                            <th style="padding: 10px 0;">PKG</th>
+                            <th>Weight</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pod-table-body">
+                        <!-- Rows injected via JS -->
+                    </tbody>
+                </table>
+            </div>
+
+            <button class="btn btn-primary btn-large" id="btn-generate-pod">
+                Generate POD
+            </button>
+        </div>
+    </template>
+
+    <template id="tpl-pod-list">
+        <div class="animate-in">
+            <h1>POD History</h1>
+            <div id="pod-history-container" style="margin-top: 20px;">
+                <!-- POD Cards injected via JS -->
+            </div>
+            <div id="no-pods-msg" class="card" style="text-align: center; color: var(--text-dim); display: none;">
+                No PODs generated yet for this master.
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-trip-list">
+        <div class="animate-in">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+                <h1>Trip List</h1>
+                <button class="btn btn-outline btn-sm" id="btn-export-excel">
+                    <i data-lucide="download"></i> Excel
+                </button>
+            </div>
+
+            <div class="card" style="overflow-x: auto; padding: 10px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.8rem;">
+                    <thead>
+                        <tr style="text-align: left; color: var(--text-dim); border-bottom: 1px solid var(--border);">
+                            <th style="padding: 10px;">Truck</th>
+                            <th>Driver</th>
+                            <th>PKGs</th>
+                            <th style="text-align: right;">Date</th>
+                        </tr>
+                    </thead>
+                    <tbody id="trip-table-body">
+                        <!-- Rows injected via JS -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </template>
+
+
+    <script src="js/app.js"></script>
+</body>
+
+</html>
